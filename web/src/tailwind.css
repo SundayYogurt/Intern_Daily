@@ -29,8 +29,10 @@
   .sidebar nav { @apply flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-3; }
   .nav-group { @apply flex flex-col gap-1; }
   .nav-group-title { @apply px-2 pt-5 pb-2 text-[11px] font-semibold tracking-[0.14em] whitespace-nowrap text-slate-500 uppercase; }
-  .sidebar nav button { @apply flex w-full items-center gap-3.5 rounded-xl border-0 bg-transparent px-4 py-2.5 text-left text-[14px] font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900; }
+  .sidebar nav button { @apply relative flex w-full items-center gap-3.5 rounded-xl border-0 bg-transparent px-4 py-2.5 text-left text-[14px] font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900; }
   .sidebar nav button span { @apply truncate; }
+  .sidebar nav button .nav-badge { @apply ml-auto shrink-0 rounded-full bg-red-600 px-1.5 text-[10px] font-bold text-white; }
+  .sidebar.collapsed nav button .nav-badge { @apply absolute top-1 right-2 ml-0; }
   .sidebar nav button svg { @apply shrink-0 text-slate-500; }
   .sidebar nav button.active { @apply bg-[#34495e] font-semibold text-white shadow-md shadow-slate-900/20 hover:bg-[#34495e] hover:text-white; }
   .sidebar nav button.active svg { @apply text-white; }

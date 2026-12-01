@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { createPortal } from 'react-dom'
 import { Toaster, toast } from 'react-hot-toast'
-import { LayoutDashboard, UserRound, CalendarDays, BadgeCheck, ClipboardCheck, BookOpenText, Files, LogOut, ChevronRight, Plus, ArrowUpRight, Download, Clock3, CheckCircle2, FileText, FileUp, ImagePlus, Copy, ListChecks, Building2, Eye, X, CircleHelp, Sparkles, BellRing, TriangleAlert, ChevronLeft, Users, Search, RefreshCw, KeyRound, CircleAlert, Lightbulb, Moon, Sun } from 'lucide-react'
+import { LayoutDashboard, UserRound, CalendarDays, BadgeCheck, ClipboardCheck, BookOpenText, Files, LogOut, ChevronRight, Plus, ArrowUpRight, Download, Clock3, CheckCircle2, FileText, FileUp, ImagePlus, Copy, ListChecks, Building2, Eye, X, CircleHelp, Sparkles, BellRing, TriangleAlert, ChevronLeft, Users, Search, RefreshCw, KeyRound, CircleAlert, Lightbulb, Moon, Sun, MessageCircle, Send, Megaphone, MonitorUp, MousePointer2 } from 'lucide-react'
 import { calculatePlan, missingLogDates } from './plan.js'
 import { provinces } from './provinces.js'
 import { validateProfile, validateInternship, validateLog, validateApproval } from './validation.js'
@@ -269,6 +270,316 @@ function SignedInInvite({ user, onSignout, onBack }) {
   return <main className="auth-layout"><div className="fixed top-4 right-4 z-10"><ThemeToggle /></div><div className="auth-panel keep-light"><div className="auth-brand"><img className="brand-logo" src="/brand-mark.svg" alt="" /><strong>สมุดฝึกงาน</strong></div><div className="auth-editorial"><span className="kicker">คำเชิญพี่เลี้ยง</span><h1>ลิงก์เชิญพี่เลี้ยง</h1><p>ลิงก์นี้ใช้สมัครบัญชีพี่เลี้ยงเพื่อดูแลการฝึกงาน</p></div></div><section className="auth-card"><p className="eyebrow">ตรวจคำเชิญ</p><h2>{error ? 'ลิงก์ใช้ไม่ได้' : info ? 'กำลังเข้าสู่ระบบอยู่' : 'กำลังตรวจลิงก์…'}</h2>{error ? <p className="error">{error}</p> : info && <><p className="muted">คำเชิญสำหรับ {info.email} เพื่อดูแล {info.student}</p><p className="mt-4 text-sm text-slate-700">บัญชีปัจจุบัน: {user.name} ({user.role === 'student' ? 'นักศึกษา' : 'พี่เลี้ยง'}) หากพี่เลี้ยงจะรับคำเชิญ ให้เปิดลิงก์ในหน้าต่างส่วนตัว หรือออกจากบัญชีนี้ก่อน ระบบจะเก็บลิงก์ไว้บนหน้านี้</p><button className="primary full mt-5" onClick={onSignout}>ออกจากระบบเพื่อรับคำเชิญ</button></>}<button className="text-button mt-4" onClick={onBack}>กลับไปสมุดฝึกงาน</button></section></main>
 }
 
+// ---- Messaging + consent-based screen viewing ------------------------------------
+
+const chatTime = iso => iso ? new Intl.DateTimeFormat('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' }).format(new Date(iso)) : ''
+
+// Polls the signed-in user's inbox (chat, announcements, screen-view requests).
+function useInbox(userId) {
+  const [inbox, setInbox] = useState(null)
+  const [fast, setFast] = useState(false)
+  const load = useRef(null)
+  load.current = async () => {
+    if (!userId) return
+    try { setInbox(await request('/inbox')) } catch {}
+  }
+  useEffect(() => {
+    if (!userId) { setInbox(null); return }
+    load.current()
+    const timer = setInterval(() => { if (!document.hidden || fast) load.current() }, fast ? 2000 : 5000)
+    return () => clearInterval(timer)
+  }, [userId, fast])
+  return { inbox, refresh: () => load.current(), setFast }
+}
+
+function ChatThread({ messages, mine, empty }) {
+  const end = useRef(null)
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [messages.length])
+  if (!messages.length) return <p className="py-8 text-center text-xs text-slate-400">{empty}</p>
+  return <div className="flex flex-col gap-2">{messages.map(m => m.kind === 'system'
+    ? <p key={m.id} className="mx-auto rounded-full bg-slate-100 px-3 py-1 text-center text-[11px] text-slate-500">{m.body} · {chatTime(m.created_at)}</p>
+    : <div key={m.id} className={`flex max-w-[85%] flex-col ${mine(m) ? 'items-end self-end' : 'items-start self-start'}`}>
+      <div className={`whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-sm leading-relaxed ${mine(m) ? 'rounded-br-md bg-blue-700 text-white' : 'rounded-bl-md bg-slate-100 text-slate-800'}`}>{m.body}</div>
+      <span className="mt-0.5 px-1 text-[10px] text-slate-400">{m.from_admin && !mine(m) ? `${m.sender_name || 'ผู้ดูแล'} · ` : ''}{chatTime(m.created_at)}</span>
+    </div>)}<div ref={end} /></div>
+}
+
+function ChatComposer({ onSend, placeholder = 'พิมพ์ข้อความ…' }) {
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function send(event) {
+    event?.preventDefault()
+    if (!text.trim() || busy) return
+    setBusy(true)
+    try { await onSend(text.trim()); setText('') } catch (e) { toast.error(e.message) } finally { setBusy(false) }
+  }
+  return <form onSubmit={send} className="flex items-end gap-2 border-t border-slate-200 p-3">
+    <textarea rows={1} value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) send(e) }} placeholder={placeholder} aria-label="ข้อความ" maxLength={2000} className="max-h-32 min-h-[38px] flex-1 resize-none rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
+    <button type="submit" className="primary h-[38px] rounded-xl px-3" disabled={busy || !text.trim()} aria-label="ส่ง"><Send size={15} aria-hidden="true" /></button>
+  </form>
+}
+
+function MessengerWidget({ inbox, refresh, setFast, me }) {
+  const [open, setOpen] = useState(false)
+  const [view, setView] = useState('chat')
+  const unread = (inbox?.unread_messages || 0) + (inbox?.unread_announcements || 0)
+  const lastSeen = useRef(null)
+  useEffect(() => { setFast(open) }, [open])
+  useEffect(() => {
+    if (open && unread) post('/inbox/read', {}).then(refresh).catch(() => {})
+  }, [open, unread])
+  // Toast when a new admin message or announcement arrives while the panel is closed.
+  useEffect(() => {
+    if (!inbox) return
+    const key = `${inbox.messages.at(-1)?.id || 0}:${inbox.announcements[0]?.id || 0}`
+    if (lastSeen.current !== null && lastSeen.current !== key && !open && unread) toast('มีข้อความใหม่จากผู้ดูแลระบบ', { icon: '💬' })
+    lastSeen.current = key
+  }, [inbox])
+  if (!inbox) return null
+  return <div className="fixed right-5 bottom-5 z-40 flex flex-col items-end gap-3">
+    {open && <section className="anim-pop flex h-[min(560px,calc(100vh-120px))] w-[min(380px,calc(100vw-40px))] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl" aria-label="ข้อความจากผู้ดูแลระบบ">
+      <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3"><div><strong className="text-sm text-slate-900">ผู้ดูแลระบบ</strong><p className="text-[11px] text-slate-500">ถามปัญหาการใช้งาน หรือดูประกาศ</p></div><button type="button" className="grid h-8 w-8 place-items-center rounded-full border-0 bg-transparent p-0 text-slate-500 hover:bg-slate-100" onClick={() => setOpen(false)} aria-label="ปิด"><X size={16} aria-hidden="true" /></button></div>
+      <div className="segmented mx-4 mt-3 self-start"><button type="button" className={view === 'chat' ? 'selected' : ''} onClick={() => setView('chat')}>แชท</button><button type="button" className={view === 'news' ? 'selected' : ''} onClick={() => setView('news')}>ประกาศ{inbox.announcements.length ? ` (${inbox.announcements.length})` : ''}</button></div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        {view === 'chat' ? <ChatThread messages={inbox.messages} mine={m => !m.from_admin} empty="ยังไม่มีข้อความ พิมพ์ถามผู้ดูแลได้เลย" />
+          : !inbox.announcements.length ? <p className="py-8 text-center text-xs text-slate-400">ยังไม่มีประกาศ</p>
+          : <ul className="flex flex-col gap-2">{inbox.announcements.map(a => <li key={a.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3"><div className="mb-1 flex items-center gap-1.5 text-[11px] text-slate-500"><Megaphone size={12} aria-hidden="true" />{a.sender_name || 'ผู้ดูแล'} · {chatTime(a.created_at)}</div><p className="whitespace-pre-wrap text-sm text-slate-800">{a.body}</p></li>)}</ul>}
+      </div>
+      {view === 'chat' && <ChatComposer onSend={async body => { await post('/messages', { body }); refresh() }} />}
+    </section>}
+    <button type="button" className="relative grid h-12 w-12 place-items-center rounded-full border-0 bg-blue-700 p-0 text-white shadow-lg hover:bg-blue-800" onClick={() => setOpen(v => !v)} aria-label={unread ? `ข้อความ ยังไม่อ่าน ${unread}` : 'ข้อความ'}>
+      <MessageCircle size={21} aria-hidden="true" />
+      {unread > 0 && <span className="absolute -top-1 -right-1 grid h-5 min-w-5 place-items-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white">{unread > 9 ? '9+' : unread}</span>}
+    </button>
+  </div>
+}
+
+// Snapshot of the page for the admin viewer: form values copied in, passwords masked,
+// our own consent banner and any iframes left out. Scripts never run in the viewer.
+function snapshotPage() {
+  const clone = document.body.cloneNode(true)
+  const from = document.body.querySelectorAll('input, textarea, select')
+  const to = clone.querySelectorAll('input, textarea, select')
+  from.forEach((el, i) => {
+    const copy = to[i]
+    if (!copy) return
+    if (el.tagName === 'TEXTAREA') copy.textContent = el.value
+    else if (el.tagName === 'SELECT') [...copy.options].forEach((o, j) => o.toggleAttribute('selected', el.options[j]?.selected))
+    else if (el.type === 'password') copy.setAttribute('value', el.value ? '••••••••' : '')
+    else if (el.type === 'checkbox' || el.type === 'radio') copy.toggleAttribute('checked', el.checked)
+    else if (el.type === 'file') copy.removeAttribute('value')
+    else copy.setAttribute('value', el.value)
+  })
+  clone.querySelectorAll('script, noscript, template, [data-cobrowse-hide]').forEach(el => el.remove())
+  clone.querySelectorAll('iframe').forEach(el => {
+    const box = document.createElement('div')
+    box.setAttribute('style', 'display:grid;place-items:center;width:100%;height:100%;background:#f1f5f9;color:#64748b;font-size:13px')
+    box.textContent = 'ตัวอย่างเอกสาร (ไม่แสดงในการดูหน้าจอ)'
+    el.replaceWith(box)
+  })
+  return clone.innerHTML
+}
+function snapshotHead() {
+  return [...document.querySelectorAll('link[rel="stylesheet"], style')].map(el => el.outerHTML).join('')
+}
+
+function CobrowseBroadcaster({ session, onEnded }) {
+  const mouse = useRef({ x: -1, y: -1 })
+  useEffect(() => {
+    const move = e => { mouse.current = { x: e.clientX, y: e.clientY } }
+    window.addEventListener('pointermove', move)
+    let lastHTML = null, lastState = '', lastSent = 0, headSent = false, busy = false, stopped = false
+    async function tick() {
+      if (busy || stopped) return
+      busy = true
+      try {
+        const html = snapshotPage()
+        const state = { w: innerWidth, h: innerHeight, sx: scrollX, sy: scrollY, mx: mouse.current.x, my: mouse.current.y, dark: document.documentElement.classList.contains('dark'), title: document.querySelector('.topbar h1, .page-title, h1')?.textContent || '' }
+        const stateText = JSON.stringify(state)
+        const payload = {}
+        if (!headSent) payload.head = snapshotHead()
+        if (html !== lastHTML) payload.html = html
+        if (stateText !== lastState || Date.now() - lastSent > 5000) payload.state = state
+        if (Object.keys(payload).length) {
+          const res = await post(`/cobrowse/${session.id}/frame`, payload)
+          headSent = true; lastHTML = html; lastState = stateText; lastSent = Date.now()
+          if (res.status !== 'active') { stopped = true; onEnded() }
+        }
+      } catch { /* retried on next tick; server ends idle sessions */ }
+      finally { busy = false }
+    }
+    tick()
+    const timer = setInterval(tick, 700)
+    const leave = () => navigator.sendBeacon?.(`/api/cobrowse/${session.id}/stop`)
+    window.addEventListener('pagehide', leave)
+    return () => { stopped = true; clearInterval(timer); window.removeEventListener('pointermove', move); window.removeEventListener('pagehide', leave) }
+  }, [session.id])
+  return null
+}
+
+function CobrowseConsent({ inbox, refresh }) {
+  const session = inbox?.cobrowse
+  const [busy, setBusy] = useState(false)
+  if (!session) return null
+  async function respond(accept) {
+    setBusy(true)
+    try { await post(`/cobrowse/${session.id}/respond`, { accept }); toast(accept ? 'เริ่มแชร์หน้าจอแล้ว กดหยุดได้ทุกเมื่อ' : 'ปฏิเสธคำขอแล้ว') } catch (e) { toast.error(e.message) }
+    finally { setBusy(false); refresh() }
+  }
+  async function stop() {
+    try { await post(`/cobrowse/${session.id}/stop`, {}); toast('หยุดแชร์หน้าจอแล้ว') } catch (e) { toast.error(e.message) }
+    refresh()
+  }
+  if (session.status === 'pending') return createPortal(<div className="backdrop anim-fade fixed inset-0 z-[70] grid place-items-center p-4" data-cobrowse-hide role="dialog" aria-modal="true" aria-label="คำขอดูหน้าจอ">
+    <div className="anim-pop w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+      <div className="mb-3 grid h-11 w-11 place-items-center rounded-full bg-blue-50 text-blue-700"><MonitorUp size={22} aria-hidden="true" /></div>
+      <h2 className="text-lg font-semibold text-slate-900">{session.admin_name || 'ผู้ดูแลระบบ'} ขอดูหน้าจอของคุณ</h2>
+      <ul className="mt-3 flex flex-col gap-1.5 text-sm text-slate-600">
+        <li>• เห็นเฉพาะหน้าเว็บสมุดฝึกงานนี้ ไม่เห็นแท็บหรือโปรแกรมอื่น</li>
+        <li>• เห็นข้อมูลที่อยู่บนหน้าจอ รวมถึงบันทึกและรายงาน แต่ไม่เห็นรหัสผ่าน</li>
+        <li>• ผู้ดูแลดูได้อย่างเดียว กดหรือพิมพ์แทนคุณไม่ได้</li>
+        <li>• หยุดได้ทุกเมื่อจากแถบด้านบน และมีบันทึกในแชท</li>
+      </ul>
+      <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => respond(false)} disabled={busy}>ไม่อนุญาต</button><button type="button" className="primary" onClick={() => respond(true)} disabled={busy}>อนุญาต</button></div>
+    </div>
+  </div>, document.body)
+  return createPortal(<>
+    <div className="anim-drop fixed top-3 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-3 rounded-full bg-red-600 py-1.5 pr-1.5 pl-4 text-xs font-semibold text-white shadow-lg" data-cobrowse-hide role="status">
+      <span className="h-2 w-2 animate-pulse rounded-full bg-white" aria-hidden="true" />{session.admin_name || 'ผู้ดูแลระบบ'} กำลังดูหน้าจอนี้
+      <button type="button" className="rounded-full border-0 bg-white px-3 py-1 text-xs font-bold text-red-700 hover:bg-red-50" onClick={stop}>หยุดแชร์</button>
+    </div>
+    <CobrowseBroadcaster session={session} onEnded={refresh} />
+  </>, document.body)
+}
+
+function CobrowseViewer({ sessionId, onClose }) {
+  const box = useRef(null)
+  const frame = useRef(null)
+  const [width, setWidth] = useState(800)
+  const [status, setStatus] = useState('pending')
+  const [reason, setReason] = useState('')
+  const [state, setState] = useState(null)
+  const seq = useRef(0)
+  const head = useRef('')
+  useEffect(() => {
+    const ro = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
+    if (box.current) ro.observe(box.current)
+    return () => ro.disconnect()
+  }, [])
+  useEffect(() => {
+    let alive = true, busy = false
+    async function poll() {
+      if (busy || !alive) return
+      busy = true
+      try {
+        const v = await request(`/admin/cobrowse/${sessionId}?since=${seq.current}`)
+        if (!alive) return
+        setStatus(v.status); setReason(v.end_reason || '')
+        if (v.state) setState(v.state)
+        const doc = frame.current?.contentDocument
+        if (doc && v.html !== undefined) {
+          if (v.head && v.head !== head.current) { doc.head.innerHTML = `<base href="${location.origin}/">` + v.head + '<style>html,body{overflow:hidden!important}*{caret-color:transparent}</style>'; head.current = v.head }
+          doc.body.innerHTML = v.html
+          seq.current = v.html_seq
+        }
+        if (doc && v.state) {
+          doc.documentElement.classList.toggle('dark', !!v.state.dark)
+          frame.current.contentWindow.scrollTo(v.state.sx || 0, v.state.sy || 0)
+        }
+      } catch (e) { if (alive) { setStatus('ended'); setReason(e.message) } }
+      finally { busy = false }
+    }
+    poll()
+    const timer = setInterval(poll, 800)
+    return () => { alive = false; clearInterval(timer) }
+  }, [sessionId])
+  async function stop() {
+    try { await post(`/admin/cobrowse/${sessionId}/stop`, {}) } catch {}
+    onClose()
+  }
+  const w = state?.w || 1280, h = state?.h || 800
+  const scale = Math.min(1, width / w)
+  const label = { pending: 'รอผู้ใช้กดอนุญาต…', active: 'กำลังดูหน้าจอ (ดูอย่างเดียว)', declined: reason === 'timeout' ? 'ผู้ใช้ไม่ได้ตอบภายใน 2 นาที' : 'ผู้ใช้ไม่อนุญาต', ended: reason === 'user' ? 'ผู้ใช้หยุดแชร์หน้าจอแล้ว' : reason === 'timeout' ? 'การเชื่อมต่อหลุด (ผู้ใช้ปิดหน้าเว็บหรือออฟไลน์)' : 'จบการดูหน้าจอแล้ว' }[status] || status
+  return <div className="anim-drop mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+    <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs"><span className="flex items-center gap-2 font-semibold text-slate-700">{status === 'active' && <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />}{label}{status === 'active' && state?.title ? <span className="font-normal text-slate-500">· หน้า {state.title}</span> : null}</span>
+      {status === 'pending' || status === 'active' ? <button type="button" className="rounded-md border-red-200 bg-white px-2.5 py-1 text-xs font-semibold text-red-700" onClick={stop}>หยุดดู</button> : <button type="button" className="rounded-md px-2.5 py-1 text-xs" onClick={onClose}>ปิด</button>}</div>
+    <div ref={box} className="relative w-full overflow-hidden rounded-lg border border-slate-300 bg-white" style={{ height: status === 'active' ? h * scale : 160 }}>
+      {status !== 'active' && <div className="absolute inset-0 grid place-items-center text-sm text-slate-400">{status === 'pending' ? 'ส่งคำขอแล้ว ผู้ใช้ต้องกดอนุญาตในหน้าเว็บของเขา' : 'ไม่มีภาพหน้าจอ'}</div>}
+      <iframe ref={frame} title="หน้าจอผู้ใช้" sandbox="allow-same-origin" srcDoc="<!doctype html><html><head></head><body></body></html>" className="pointer-events-none absolute top-0 left-0 origin-top-left border-0" style={{ width: w, height: h, transform: `scale(${scale})`, visibility: status === 'active' ? 'visible' : 'hidden' }} />
+      {status === 'active' && state && state.mx >= 0 && <MousePointer2 size={20} className="pointer-events-none absolute text-red-600 drop-shadow transition-all duration-500" style={{ left: state.mx * scale, top: state.my * scale }} fill="currentColor" aria-hidden="true" />}
+    </div>
+  </div>
+}
+
+function AdminMessages({ me, onSeen }) {
+  const [users, setUsers] = useState([])
+  const [convs, setConvs] = useState([])
+  const [selected, setSelected] = useState(null)
+  const [thread, setThread] = useState(null)
+  const [viewing, setViewing] = useState(null)
+  const [query, setQuery] = useState('')
+  const [annBody, setAnnBody] = useState('')
+  const [audience, setAudience] = useState('all')
+  const [anns, setAnns] = useState([])
+  const [sendingAnn, setSendingAnn] = useState(false)
+  async function loadConvs() { try { setConvs((await request('/admin/conversations')).conversations) } catch {} }
+  async function loadAnns() { try { setAnns((await request('/admin/announcements')).announcements) } catch {} }
+  async function loadThread(id) { try { setThread(await request(`/admin/messages/${id}`)); onSeen?.() } catch (e) { toast.error(e.message) } }
+  useEffect(() => { request('/admin/users').then(v => setUsers(v.users)).catch(() => {}); loadConvs(); loadAnns() }, [])
+  useEffect(() => { const t = setInterval(() => { loadConvs(); if (selected) loadThread(selected) }, 4000); return () => clearInterval(t) }, [selected])
+  useEffect(() => { setThread(null); setViewing(null); if (selected) loadThread(selected) }, [selected])
+  const person = users.find(u => u.id === selected)
+  const q = query.trim().toLowerCase()
+  const convIds = new Set(convs.map(c => c.user_id))
+  const others = users.filter(u => u.id !== me.id && !convIds.has(u.id) && (!q || `${u.name} ${u.email}`.toLowerCase().includes(q)))
+  const shownConvs = convs.filter(c => !q || `${c.name} ${c.email}`.toLowerCase().includes(q))
+  async function requestScreen() {
+    try { const v = await post('/admin/cobrowse', { user_id: selected }); setViewing(v.id) } catch (e) { toast.error(e.message) }
+  }
+  async function sendAnn(event) {
+    event.preventDefault()
+    setSendingAnn(true)
+    try { await post('/admin/announcements', { body: annBody, audience }); setAnnBody(''); toast.success('ส่งประกาศแล้ว'); loadAnns() } catch (e) { toast.error(e.message) } finally { setSendingAnn(false) }
+  }
+  const audienceLabel = { all: 'ทุกคน', student: 'นักศึกษา', mentor: 'พี่เลี้ยง' }
+  return <div className="stack">
+    <section className="card !p-0 overflow-hidden">
+      <div className="grid min-h-[560px] grid-cols-1 md:grid-cols-[280px_minmax(0,1fr)]">
+        <div className="flex min-h-0 flex-col border-b border-slate-200 md:border-r md:border-b-0">
+          <div className="border-b border-slate-200 p-3"><label className="relative block"><Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-slate-400" aria-hidden="true" /><input className="w-full rounded-lg border border-slate-300 py-2 pr-3 pl-8 text-sm" placeholder="ค้นหาผู้ใช้" value={query} onChange={e => setQuery(e.target.value)} aria-label="ค้นหาผู้ใช้" /></label></div>
+          <div className="max-h-[520px] min-h-0 flex-1 overflow-y-auto">
+            {shownConvs.map(c => <button key={c.user_id} type="button" onClick={() => setSelected(c.user_id)} className={`flex w-full items-start gap-2.5 rounded-none border-0 border-b border-slate-100 px-3 py-2.5 text-left ${selected === c.user_id ? 'bg-blue-50' : 'bg-transparent'}`}>
+              <Avatar user={users.find(u => u.id === c.user_id) || { id: c.user_id, name: c.name }} /><div className="min-w-0 flex-1"><div className="flex items-center justify-between gap-2"><strong className="truncate text-[13px] text-slate-900">{c.name}</strong><span className="shrink-0 text-[10px] font-normal text-slate-400">{chatTime(c.last_at)}</span></div><div className="flex items-center gap-2"><span className="truncate text-xs font-normal text-slate-500">{c.last_body}</span>{c.unread > 0 && <span className="ml-auto rounded-full bg-red-600 px-1.5 text-[10px] font-bold text-white">{c.unread}</span>}</div></div>
+            </button>)}
+            {others.length > 0 && <p className="px-3 pt-3 pb-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">เริ่มแชทใหม่</p>}
+            {others.slice(0, 30).map(u => <button key={u.id} type="button" onClick={() => setSelected(u.id)} className={`flex w-full items-center gap-2.5 rounded-none border-0 px-3 py-2 text-left ${selected === u.id ? 'bg-blue-50' : 'bg-transparent'}`}><Avatar user={u} /><div className="min-w-0"><div className="truncate text-[13px] text-slate-800">{u.name}</div><div className="truncate text-[11px] font-normal text-slate-500">{u.email}</div></div></button>)}
+          </div>
+        </div>
+        <div className="flex min-h-0 flex-col">
+          {!selected ? <div className="grid flex-1 place-items-center p-8 text-center text-sm text-slate-400">เลือกผู้ใช้ทางซ้ายเพื่อแชท หรือขอดูหน้าจอ</div> : <>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
+              <div className="flex items-center gap-2.5"><Avatar user={person || { id: selected, name: thread?.messages?.[0]?.sender_name }} /><div><strong className="text-sm text-slate-900">{person?.name || 'ผู้ใช้'}</strong><p className="text-[11px] text-slate-500">{person?.email}{person ? ` · ${person.role === 'student' ? 'นักศึกษา' : 'พี่เลี้ยง'}` : ''}</p></div></div>
+              <button type="button" className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs" onClick={requestScreen} disabled={!!viewing || selected === me.id}><MonitorUp size={14} aria-hidden="true" />ขอดูหน้าจอ</button>
+            </div>
+            <div className="px-4">{viewing && <CobrowseViewer key={viewing} sessionId={viewing} onClose={() => setViewing(null)} />}</div>
+            <div className="max-h-[440px] min-h-[240px] flex-1 overflow-y-auto px-4 py-3">{thread ? <ChatThread messages={thread.messages} mine={m => m.from_admin} empty="ยังไม่มีข้อความ" /> : <p className="py-8 text-center text-xs text-slate-400">กำลังโหลด…</p>}</div>
+            <ChatComposer placeholder={`ส่งข้อความถึง ${person?.name || 'ผู้ใช้'}…`} onSend={async body => { await post(`/admin/messages/${selected}`, { body }); loadThread(selected); loadConvs() }} />
+          </>}
+        </div>
+      </div>
+    </section>
+    <section className="card">
+      <div className="section-head"><div><p className="eyebrow">ส่งถึงหลายคน</p><h2>ประกาศ</h2></div><Megaphone size={19} className="text-slate-500" aria-hidden="true" /></div>
+      <form onSubmit={sendAnn}>
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-xs"><span className="text-slate-500">ส่งถึง</span><div className="segmented">{Object.entries(audienceLabel).map(([k, l]) => <button key={k} type="button" className={audience === k ? 'selected' : ''} onClick={() => setAudience(k)}>{l}</button>)}</div></div>
+        <TextArea label="ข้อความประกาศ" value={annBody} onChange={setAnnBody} rows={3} maxLength={3000} placeholder="เช่น ระบบจะปิดปรับปรุงคืนวันศุกร์ 22:00–23:00 น." />
+        <Button className="primary" type="submit" busy={sendingAnn} disabled={!annBody.trim()}>ส่งประกาศ</Button>
+      </form>
+      {anns.length > 0 && <ul className="mt-5 flex flex-col gap-2">{anns.map(a => <li key={a.id} className="flex gap-3 rounded-xl border border-slate-200 p-3"><div className="min-w-0 flex-1"><div className="mb-1 text-[11px] text-slate-500">ถึง{audienceLabel[a.audience]} · {chatTime(a.created_at)} · อ่านแล้ว {a.reads} คน</div><p className="whitespace-pre-wrap text-sm text-slate-800">{a.body}</p></div><button type="button" className="h-8 self-start rounded-md px-2 text-xs text-red-700" onClick={async () => { try { await request(`/admin/announcements/${a.id}`, { method: 'DELETE' }); loadAnns() } catch (e) { toast.error(e.message) } }}>ลบ</button></li>)}</ul>}
+    </section>
+  </div>
+}
+
 function App() {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -344,6 +655,7 @@ function App() {
     try { await request('/auth/logout', { method: 'POST' }); setData(null); setTab('overview'); toast.success('ออกจากระบบแล้ว') }
     catch (e) { toast.error(e.message) }
   }
+  const { inbox, refresh: refreshInbox, setFast: setInboxFast } = useInbox(data?.user?.id)
   if (loading) return <div className="loading">กำลังเปิดสมุดฝึกงาน…</div>
   if (!data) return <Auth onAuth={load} />
   if (location.pathname.startsWith('/invite/')) return <SignedInInvite user={data.user} onSignout={signout} onBack={() => { history.replaceState({}, '', '/'); setTab('overview') }} />
@@ -357,16 +669,16 @@ function App() {
     ['report', 'รายงาน', BookOpenText],
     ['documents', 'เอกสาร', Files],
   ].filter(([key]) => student ? key !== 'evaluation' : key !== 'report' && key !== 'documents')
-  if (data.user.is_admin) tabs.push(['admin', 'ผู้ใช้งานระบบ', Users])
+  if (data.user.is_admin) tabs.push(['admin', 'ผู้ใช้งานระบบ', Users], ['messages', 'ข้อความ', MessageCircle])
   const headings = Object.fromEntries(tabs.map(([key, label]) => [key, label]))
   const groupKeys = student
-    ? [['ภาพรวม', ['overview']], ['การฝึกงาน', ['profile', 'logs', 'approvals']], ['รายงานและเอกสาร', ['report', 'documents']], ['ผู้ดูแลระบบ', ['admin']]]
-    : [['ภาพรวม', ['overview']], ['นักศึกษาที่ดูแล', ['logs', 'approvals', 'evaluation']], ['บัญชี', ['profile']], ['ผู้ดูแลระบบ', ['admin']]]
+    ? [['ภาพรวม', ['overview']], ['การฝึกงาน', ['profile', 'logs', 'approvals']], ['รายงานและเอกสาร', ['report', 'documents']], ['ผู้ดูแลระบบ', ['admin', 'messages']]]
+    : [['ภาพรวม', ['overview']], ['นักศึกษาที่ดูแล', ['logs', 'approvals', 'evaluation']], ['บัญชี', ['profile']], ['ผู้ดูแลระบบ', ['admin', 'messages']]]
   const navGroups = groupKeys.map(([title, keys]) => [title, tabs.filter(([key]) => keys.includes(key))]).filter(([, items]) => items.length)
   return <div className="app-shell">
     <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
       <div className="brand"><img className="brand-logo" src="/brand-mark.svg" alt="" /><strong>สมุดฝึกงาน</strong><button type="button" className="collapse-button" aria-label={collapsed ? 'ขยายเมนู' : 'ย่อเมนู'} title={collapsed ? 'ขยายเมนู' : 'ย่อเมนู'} onClick={toggleSidebar}><ChevronLeft size={16} aria-hidden="true" /></button></div>
-      <nav aria-label="เมนูหลัก" data-tour="nav">{navGroups.map(([title, items]) => <div className="nav-group" key={title}><p className="nav-group-title">{title}</p>{items.map(([key, label, Icon]) => <button key={key} className={tab === key ? 'active' : ''} aria-current={tab === key ? 'page' : undefined} title={collapsed ? label : undefined} onClick={() => setTab(key)}><Icon size={18} strokeWidth={1.9} aria-hidden="true" /><span>{label}</span></button>)}</div>)}</nav>
+      <nav aria-label="เมนูหลัก" data-tour="nav">{navGroups.map(([title, items]) => <div className="nav-group" key={title}><p className="nav-group-title">{title}</p>{items.map(([key, label, Icon]) => <button key={key} className={tab === key ? 'active' : ''} aria-current={tab === key ? 'page' : undefined} title={collapsed ? label : undefined} onClick={() => setTab(key)}><Icon size={18} strokeWidth={1.9} aria-hidden="true" /><span>{label}</span>{key === 'messages' && inbox?.admin_unread > 0 && <span className="nav-badge">{inbox.admin_unread}</span>}</button>)}</div>)}</nav>
       <div className="sidebar-footer"><Avatar user={data.user} version={avatarVersion} /><div className="sidebar-user"><strong>{data.user.name}</strong><small>{student ? 'นักศึกษา' : 'พี่เลี้ยง'}</small></div><button aria-label="ออกจากระบบ" title="ออกจากระบบ" onClick={signout}><LogOut size={17} aria-hidden="true" /></button></div>
       <p className="sidebar-copy">© 2026 สมุดฝึกงาน · มรภ.นครปฐม</p>
     </aside>
@@ -375,8 +687,10 @@ function App() {
         <div className="topbar-title"><nav className="breadcrumb" aria-label="เส้นทางการนำทาง"><button onClick={() => setTab('overview')}>สมุดฝึกงาน</button><ChevronRight size={13} aria-hidden="true" /><span aria-current="page">{headings[tab]}</span></nav><h1>{headings[tab]}</h1></div>
         <div className="topbar-right"><ThemeToggle />{student && <button type="button" data-tour="tour-button" className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-blue-900 hover:bg-slate-50" onClick={() => setTouring(true)}><CircleHelp size={15} aria-hidden="true" />คู่มือ</button>}<span className="pill"><Building2 size={14} aria-hidden="true" />{data.internship?.company || 'ยังไม่ระบุบริษัท'}</span><Avatar user={data.user} version={avatarVersion} className="avatar small" title={data.user.name} /></div>
       </header>
-      <main className="content"><div key={tab} className="page-enter">{tab === 'overview' && <Overview data={data} student={student} go={setTab} startLog={startLog} notify={notify} toggleNotify={toggleNotify} />}{tab === 'profile' && <Profile data={data} student={student} action={action} refresh={load} avatarVersion={avatarVersion} onPhotoChanged={() => setAvatarVersion(Date.now())} />}{tab === 'logs' && <Logs data={data} student={student} action={action} ai={ai} initialDate={logDate} onDateUsed={() => setLogDate('')} />}{tab === 'approvals' && <Approvals data={data} student={student} action={action} ai={ai} />}{tab === 'evaluation' && !student && <Evaluation data={data} student={student} action={action} />}{tab === 'report' && student && <Report data={data} student={student} action={action} ai={ai} />}{tab === 'documents' && student && <Documents data={data} student={student} go={setTab} />}{tab === 'admin' && data.user.is_admin && <AdminUsers me={data.user} />}</div></main>
+      <main className="content"><div key={tab} className="page-enter">{tab === 'overview' && <Overview data={data} student={student} go={setTab} startLog={startLog} notify={notify} toggleNotify={toggleNotify} />}{tab === 'profile' && <Profile data={data} student={student} action={action} refresh={load} avatarVersion={avatarVersion} onPhotoChanged={() => setAvatarVersion(Date.now())} />}{tab === 'logs' && <Logs data={data} student={student} action={action} ai={ai} initialDate={logDate} onDateUsed={() => setLogDate('')} />}{tab === 'approvals' && <Approvals data={data} student={student} action={action} ai={ai} />}{tab === 'evaluation' && !student && <Evaluation data={data} student={student} action={action} />}{tab === 'report' && student && <Report data={data} student={student} action={action} ai={ai} />}{tab === 'documents' && student && <Documents data={data} student={student} go={setTab} />}{tab === 'admin' && data.user.is_admin && <AdminUsers me={data.user} />}{tab === 'messages' && data.user.is_admin && <AdminMessages me={data.user} onSeen={refreshInbox} />}</div></main>
     </div>
+    {!data.user.is_admin && <MessengerWidget inbox={inbox} refresh={refreshInbox} setFast={setInboxFast} me={data.user} />}
+    {!data.user.is_admin && <CobrowseConsent inbox={inbox} refresh={refreshInbox} />}
     {touring && student && <Tour steps={studentTour} go={setTab} onClose={closeTour} />}
   </div>
 }
