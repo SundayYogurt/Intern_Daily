@@ -170,6 +170,21 @@ func main() {
 	api.Get("/preview/:kind", previewDocument)
 	api.Get("/ai/status", aiStatus)
 	api.Get("/admin/users", adminUsers)
+	api.Get("/inbox", inbox)
+	api.Post("/inbox/read", markInboxRead)
+	api.Post("/messages", sendUserMessage)
+	api.Post("/cobrowse/:sid/respond", userRespondCobrowse)
+	api.Post("/cobrowse/:sid/frame", userCobrowseFrame)
+	api.Post("/cobrowse/:sid/stop", userStopCobrowse)
+	api.Get("/admin/conversations", adminConversations)
+	api.Get("/admin/messages/:id", adminGetMessages)
+	api.Post("/admin/messages/:id", adminSendMessage)
+	api.Get("/admin/announcements", adminListAnnouncements)
+	api.Post("/admin/announcements", adminCreateAnnouncement)
+	api.Delete("/admin/announcements/:id", adminDeleteAnnouncement)
+	api.Post("/admin/cobrowse", adminStartCobrowse)
+	api.Get("/admin/cobrowse/:sid", adminPollCobrowse)
+	api.Post("/admin/cobrowse/:sid/stop", adminStopCobrowse)
 	api.Post("/admin/users/:id/reset-password", adminResetPassword)
 	api.Put("/profile/password", changePassword)
 	api.Post("/ai/polish", aiPolish)
@@ -259,6 +274,9 @@ func migrate() error {
 		return err
 	}
 	if err = migrateAdmin(); err != nil {
+		return err
+	}
+	if err = migrateMessages(); err != nil {
 		return err
 	}
 	_, err = db.Exec(`UPDATE internships SET university='มหาวิทยาลัยราชภัฏนครปฐม', year='2569', term='2' WHERE university!='มหาวิทยาลัยราชภัฏนครปฐม' OR year!='2569' OR term!='2'`)
